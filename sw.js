@@ -1,5 +1,5 @@
 // Native Check: lädt die App auch ohne Netz. Neue Versionen kommen automatisch beim nächsten Öffnen mit Netz.
-const CACHE = "native-check-v1";
+const CACHE = "native-check-v2";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", e => {

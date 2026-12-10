@@ -37,7 +37,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-ui);font
   padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
   padding-block:0 calc(84px + env(safe-area-inset-bottom,0px))}
 [hidden]{display:none!important}
-.wrap{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:18px;padding-block:14px 8px}
+.wrap{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:18px;padding-block:14px 64px}
 h1,h2,h3{font-family:var(--f-display);text-wrap:balance;margin:0;font-weight:600}
 h2{font-size:1.45rem;line-height:1.2}
 h3{font-size:1.1rem}
@@ -190,6 +190,22 @@ nav.tabs button[aria-current="page"]{color:var(--accent)}
 nav.tabs svg{width:22px;height:22px}
 .spin{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite;display:inline-block}
 @keyframes sp{to{transform:rotate(360deg)}}
+/* assistant */
+.fab{position:fixed;right:max(16px,env(safe-area-inset-right,0px));bottom:calc(76px + env(safe-area-inset-bottom,0px));z-index:35;border:0;border-radius:999px;
+  background:var(--accent);color:var(--accent-ink);display:flex;align-items:center;gap:8px;padding:12px 16px 12px 14px;font-weight:700;box-shadow:0 6px 18px rgba(0,0,0,.22)}
+.fab svg{width:20px;height:20px}
+.alog{display:flex;flex-direction:column;gap:8px;max-height:34vh;overflow-y:auto}
+.alog .u{align-self:flex-end;background:var(--accent-soft);border-radius:12px 12px 2px 12px;padding:8px 12px;max-width:85%;white-space:pre-wrap}
+.alog .a{align-self:flex-start;background:var(--sunk);border-radius:12px 12px 12px 2px;padding:8px 12px;max-width:90%;white-space:pre-wrap}
+.alog .a.err{background:var(--err-soft)}
+.arow{display:flex;gap:8px;align-items:flex-end}
+.arow textarea{min-height:52px;height:52px;font-family:var(--f-ui);font-size:1rem;padding:12px}
+.amic{flex:0 0 52px;width:52px;height:52px;border-radius:50%;border:0;background:var(--err);color:#fff;display:grid;place-items:center}
+.amic.live{background:var(--ink);color:var(--bg)}
+.amic svg{width:24px;height:24px}
+.asug{display:flex;gap:6px;flex-wrap:wrap}
+.asug button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 11px;font-size:.8rem}
+
 @media (prefers-reduced-motion: reduce){.spin{animation-duration:2.5s}.meter i{transition:none}}
 </style>
 </head>
@@ -208,6 +224,7 @@ nav.tabs svg{width:22px;height:22px}
   <button data-tab="collection"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>Sammlung</button>
   <button data-tab="progress"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M7 15l4-5 3 3 5-6"/></svg>Fortschritt</button>
 </div></nav>
+<button class="fab" id="assistFab" aria-label="Assistent: per Text oder Sprache steuern"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>Assistent</button>
 
 <script>
 (function(){
@@ -839,6 +856,128 @@ Reply with ONLY JSON: {"text":"..."}`,{temperature:0.4});
       over.length?h("div",null,over.map(o=>{const pv=oPrev.list.find(x=>x.w===o.w); return h("div",{class:"mrow"},h("span",{style:"font-family:var(--f-display);font-weight:600"},o.w),h("span",null,o.per.toFixed(1)+(oPrev.total?"  ·  vorher "+pv.per.toFixed(1):"")));})):h("p",{class:"small"},"Nichts Auffälliges. Gut so.")),
     h("section",{class:"panel"},h("h3",null,"Persönliche Einschätzung"),assessOut,h("div",null,aBtn),aSt));
 }
+
+/* ================= ASSISTANT (Steuerung per Text oder Sprache) ================= */
+const A={log:[],busy:false,rec:false,lastSpeech:null};
+const tick=ms=>new Promise(r=>setTimeout(r,ms));
+async function waitIdle(max=180000){ const t0=Date.now(); await tick(60); while(Date.now()-t0<max){ if(!document.querySelector("#view .spin")&&!S.busy) return; await tick(250); } }
+function btnByText(t,root){ return [...(root||document.querySelector("#view")).querySelectorAll("button")].find(b=>b.textContent.trim()===t||b.textContent.trim().startsWith(t)); }
+function assistContext(){ const now=Date.now(); const pats=S.sessions.length?patternStats().slice(0,6).map(p=>p.label+" ("+p.status[1]+", "+p.total+"×)"):[];
+  const last=S.sessions[0];
+  return {screen:S.openSession?"feedback":S.tab,mode:S.mode,context:S.ctx,variant:S.profile.variant,
+    scenarios:{everyday:SCEN.everyday.map(s=>s[0]),business:SCEN.business.map(s=>s[0])},
+    draft:(ls("nc_draft")||"").slice(0,400),has_recording:!!S.lastAudio,
+    sessions:S.sessions.length,last_session:last?{when:fmtDT(last.ts),mode:last.mode,text:last.text.slice(0,300),verdict:last.verdict,
+      issues:(last.issues||[]).filter(i=>!i.disputed).slice(0,8).map(i=>i.original+" → "+(i.correction||"")+" ["+i.severity+"]")}:null,
+    open_session:S.openSession?{text:S.openSession.text.slice(0,300),issues:(S.openSession.issues||[]).map((i,k)=>k+": "+i.original+" → "+(i.correction||""))}:null,
+    phrases_total:S.phrases.length,phrases_due:S.phrases.filter(p=>(p.due||0)<=now&&(p.box||0)<5).length,
+    phrases:S.phrases.slice(0,20).map(p=>p.phrase),discovered:S.discovered&&S.discovered.phrase,
+    problem_areas:pats,assessment:S.profile.assessment?S.profile.assessment.text.slice(0,600):null}; }
+function assistPrompt(cmd,isAudio){
+return `You are the voice/text assistant inside "Native Check", a German-speaking learner's English C1→C2 practice app. The learner tells you (in German or English${isAudio?", in the attached voice memo":""}) what they want; you operate the app for them by returning actions, and you answer questions about the app or their progress.
+${isAudio?"The voice memo may also CONTAIN English the learner wants checked (e.g. 'Prüf mal meine Aussprache: Yesterday I went…').":`Learner's command: """${cmd}"""`}
+
+Current app state (JSON): ${JSON.stringify(assistContext())}
+
+Available actions (executed in order):
+{"do":"go","tab":"practice|collection|progress|settings"}
+{"do":"mode","value":"write|speak"}
+{"do":"context","value":"everyday|business"}
+{"do":"scenario","name":"one of the scenario names"}
+{"do":"task","text":"German practice idea you invent for them"}
+{"do":"write","text":"English text"}  put English text the learner dictated/typed into the writing field (copy it verbatim, never correct it)
+{"do":"check"}  have the text in the writing field corrected (use after "write" or when they say check my text)
+${isAudio?`{"do":"check_speech"}  have the English they spoke IN THIS MEMO corrected, incl. pronunciation (use when the memo contains English to check, or they ask to rate pronunciation of what they just said)
+`:""}{"do":"open_last"}  open the feedback of the latest exercise
+{"do":"show_native"}  unfold the native version of the open exercise
+{"do":"save_issue","index":n}  save correction n of the open exercise to the collection
+{"do":"discover","ctx":"everyday|business"}  fetch a new idiom suggestion
+{"do":"save_discovered"}  save the suggested idiom
+{"do":"train"}  start spaced-repetition training of due phrases
+{"do":"assess"}  create a new honest progress assessment
+{"do":"practice_pattern","label":"problem area label"}  create a targeted exercise for a problem area
+{"do":"variant","value":"british|american"}
+{"do":"backup"}  download a backup file
+{"do":"say","text":"English text"}  read English text aloud
+
+Rules: Do only what was asked. Never start a recording yourself (if they want to speak an exercise: switch to speak mode and tell them to tap the red button, or to just send a voice memo to you with the English in it). The learner's own English practice must stay theirs: don't write texts for them to submit as their own unless they explicitly dictate the text. If the request is unclear, ask a short question and return no actions. Answer questions from the state data; don't invent numbers.
+Reply with ONLY JSON: {${isAudio?`"heard":"what they said, short","`:'"'}reply":"German, short and friendly, 1-3 sentences, addressing them as du","actions":[...]}`; }
+async function runActions(list,log){
+  for(const a of (Array.isArray(list)?list:[])){ if(!a||!a.do) continue;
+    try{ switch(a.do){
+      case "go": if(["practice","collection","progress","settings"].includes(a.tab)){ S.openSession=null; setTab(a.tab);} break;
+      case "mode": if(["write","speak"].includes(a.value)){ if(S.tab!=="practice") setTab("practice"); S.openSession=null; S.mode=a.value; ls("nc_mode",a.value); render(); } break;
+      case "context": if(["everyday","business"].includes(a.value)){ S.ctx=a.value; ls("nc_ctx",a.value); S.scenIdx=null; S.customTask=null; S.discoverCtx=a.value; render(); } break;
+      case "scenario": { for(const c of ["everyday","business"]){ const i=SCEN[c].findIndex(s=>s[0].toLowerCase()===String(a.name||"").toLowerCase()); if(i>=0){ S.ctx=c; ls("nc_ctx",c); S.scenIdx=i; S.customTask=null; } }
+        S.openSession=null; if(S.tab!=="practice") setTab("practice"); else render(); break; }
+      case "task": if(a.text){ S.customTask=String(a.text); S.scenIdx=null; S.openSession=null; if(S.tab!=="practice") setTab("practice"); else render(); } break;
+      case "write": if(a.text){ ls("nc_draft",String(a.text)); S.mode="write"; ls("nc_mode","write"); S.openSession=null; if(S.tab!=="practice") setTab("practice"); else render(); } break;
+      case "check": { S.mode="write"; S.openSession=null; if(S.tab!=="practice") setTab("practice"); else render(); const b=btnByText("Prüfen lassen"); if(b){ log("Prüfe deinen Text …"); b.click(); await waitIdle(); } break; }
+      case "check_speech": { if(!A.lastSpeech) break; S.mode="speak"; ls("nc_mode","speak"); S.openSession=null; S.lastAudio={blob:A.lastSpeech.blob,url:URL.createObjectURL(A.lastSpeech.blob),seconds:A.lastSpeech.seconds};
+        if(S.tab!=="practice") setTab("practice"); else render(); const b=btnByText("Prüfen lassen"); if(b){ log("Höre zu und prüfe …"); b.click(); await waitIdle(); } break; }
+      case "open_last": if(S.sessions[0]){ setTab("practice"); S.openSession=S.sessions[0]; render(); } break;
+      case "show_native": { const d=document.querySelector("#view details.native"); if(d){ d.open=true; d.scrollIntoView({behavior:"smooth"}); } break; }
+      case "save_issue": { const s=S.openSession; const it=s&&s.issues[a.index]; if(it&&it.severity!=="speech"&&!S.phrases.some(p=>p.fromSession===s.id&&p.fromIssue===a.index))
+        await savePhrase({id:uid("p"),phrase:it.correction,original:it.original,meaning:it.explanation,example:it[s.ctx]||it.everyday||it.business||"",ctx:s.ctx,source:"korrektur",fromSession:s.id,fromIssue:a.index,box:0,due:Date.now(),used:0,created:Date.now()}); break; }
+      case "discover": { if(["everyday","business"].includes(a.ctx)) S.discoverCtx=a.ctx; setTab("collection"); const b=btnByText("Neue Redewendung"); if(b){ b.click(); await waitIdle(); } break; }
+      case "save_discovered": { if(S.tab!=="collection") setTab("collection"); const card=document.querySelector("#view .idiom"); const b=card&&btnByText("Speichern",card); if(b&&!b.disabled){ b.click(); await tick(300); render(); } break; }
+      case "train": { setTab("collection"); const b=btnByText("Starten"); if(b&&!b.disabled) b.click(); else log("Gerade ist keine Wendung fällig."); break; }
+      case "assess": { setTab("progress"); const b=btnByText("Einschätzung erstellen")||btnByText("Neu einschätzen"); if(b){ log("Erstelle Einschätzung …"); b.click(); await waitIdle(); } break; }
+      case "practice_pattern": { setTab("progress"); const want=String(a.label||"").toLowerCase(); const card=[...document.querySelectorAll("#view .pcard")].find(c=>c.querySelector(".name").textContent.toLowerCase()===want)
+        ||[...document.querySelectorAll("#view .pcard")].find(c=>c.querySelector(".name").textContent.toLowerCase().includes(want)); const b=card&&btnByText("Gezielt üben",card); if(b){ b.click(); await waitIdle(); } break; }
+      case "variant": if(["british","american"].includes(a.value)){ await saveProfile({variant:a.value}); render(); } break;
+      case "backup": { setTab("settings"); const b=btnByText("Backup speichern"); if(b) b.click(); break; }
+      case "say": if(a.text) say(String(a.text)); break;
+    } }catch(e){ log("Ein Schritt hat nicht geklappt: "+(e&&e.message||a.do),true); }
+  } }
+function speakGerman(t){ try{ const ss=window.speechSynthesis; if(!ss||!t) return; ss.cancel(); const u=new SpeechSynthesisUtterance(t); u.lang="de-DE";
+  const v=ss.getVoices().filter(v=>(v.lang||"").startsWith("de")); if(v.length) u.voice=v.find(x=>/natural|enhanced|premium|google/i.test(x.name))||v[0]; ss.speak(u);}catch(e){} }
+function closeAssist(){ if(A.rec){ Rec.cancel(); A.rec=false; } document.querySelector(".scrim.as")?.remove(); document.querySelector(".sheet.as")?.remove(); }
+function openAssist(){ closeAssist(); closeSheet();
+  const logEl=h("div",{class:"alog","aria-live":"polite"});
+  const paint=()=>{ logEl.replaceChildren(...(A.log.length?A.log:[{who:"a",t:"Sag oder schreib mir, was ich in der App tun soll. Zum Beispiel:"}]).map(m=>h("div",{class:m.who+(m.err?" a err":"")},m.t))); logEl.scrollTop=1e6; };
+  const add=(who,t,err)=>{ A.log.push({who,t,err}); A.log=A.log.slice(-30); paint(); };
+  const ta=h("textarea",{id:"assistIn",placeholder:"z. B. Gib mir eine Business-Idee zum Sprechen",rows:"1"});
+  const st=h("div",{class:"small muted",role:"status"});
+  const send=async(cmd,audio)=>{ if(A.busy) return; if(!S.profile.apiKey){ add("a","Hinterleg zuerst deinen Gemini-Schlüssel im Zahnrad.",true); return; }
+    A.busy=true; sendBtn.disabled=true; mic.disabled=true; st.replaceChildren(spinner()," Denke nach …");
+    try{ let r;
+      if(audio){ add("u","🎤 Sprachmemo ("+Math.round(audio.seconds)+" Sek.)"); A.lastSpeech=audio;
+        r=await gemini([{text:assistPrompt("",true)},{inline_data:{mime_type:"audio/wav",data:await blobToB64(audio.blob)}}],{temperature:0.2});
+        if(r.heard) A.log[A.log.length-1].t="🎤 „"+r.heard+"“"; }
+      else { add("u",cmd); r=await aiText(assistPrompt(cmd,false),{temperature:0.2}); }
+      add("a",r.reply||"Okay."); if(audio) speakGerman(r.reply);
+      const acts=(r.actions||[]).filter(a=>a&&a.do);
+      if(acts.length){ const keep=acts.some(a=>["check","check_speech","discover","assess","practice_pattern"].includes(a.do));
+        if(!keep) closeAssist(); else st.replaceChildren(spinner()," Arbeite …");
+        await runActions(acts,(t,e)=>{ if(document.querySelector(".sheet.as")) add("a",t,e); });
+        if(keep) closeAssist(); }
+    }catch(e){ add("a",errText(e),true); }
+    A.busy=false; sendBtn.disabled=false; mic.disabled=false; st.textContent=""; };
+  const sendBtn=h("button",{class:"btn",onclick:()=>{ const v=ta.value.trim(); if(!v) return; ta.value=""; send(v); }},"Los");
+  ta.addEventListener("keydown",e=>{ if(e.key==="Enter"&&!e.shiftKey){ e.preventDefault(); sendBtn.click(); } });
+  let t0=0,iv=null;
+  const mic=h("button",{class:"amic","aria-label":"Sprachmemo aufnehmen",html:MIC,onclick:async()=>{
+    if(A.busy) return;
+    if(!A.rec){ if(S.rec){ st.textContent="Gerade läuft schon eine Übungs-Aufnahme."; return; }
+      try{ await Rec.start(); }catch(e){ st.textContent=e&&e.name==="NotAllowedError"?"Mikrofon-Zugriff wurde abgelehnt. Erlaube ihn für diese Seite.":"Das Mikrofon konnte nicht gestartet werden."; return; }
+      A.rec=true; mic.classList.add("live"); mic.innerHTML=STOP; mic.setAttribute("aria-label","Aufnahme stoppen"); t0=Date.now();
+      iv=setInterval(()=>{ const s=(Date.now()-t0)/1000; st.textContent="Aufnahme läuft "+fmtSec(s)+" · tippen zum Senden"; if(s>=MAXSEC) mic.click(); },200);
+    } else { clearInterval(iv); A.rec=false; mic.classList.remove("live"); mic.innerHTML=MIC; mic.setAttribute("aria-label","Sprachmemo aufnehmen"); st.textContent="";
+      const r=await Rec.stop(); if(!r||r.seconds<1){ st.textContent="Zu kurz. Halt einfach länger fest."; return; } send("",r); } }});
+  const sug=h("div",{class:"asug"},["Gib mir eine Business-Idee zum Sprechen","Was ist gerade meine größte Baustelle?","Neue Redewendung fürs Büro und speichern","Starte mein Training","Mach ein Backup"]
+    .map(t=>h("button",{onclick:()=>send(t)},t)));
+  const sheet=h("div",{class:"sheet as",role:"dialog","aria-modal":"true","aria-label":"Assistent"},h("div",{class:"in"},
+    h("div",{class:"grab"}),
+    h("div",{class:"row between"},h("h3",null,"Assistent"),h("div",{class:"row",style:"gap:12px"},
+      A.log.length?h("button",{class:"linkbtn",onclick:()=>{A.log=[];paint();}},"Leeren"):null,h("button",{class:"linkbtn",onclick:closeAssist},"Schließen"))),
+    logEl,A.log.length?null:sug,
+    h("div",{class:"arow"},ta,mic),h("div",{class:"row between"},st,sendBtn),
+    h("p",{class:"small muted"},"Tippen oder Mikrofon drücken und sagen, was du willst. Englisch, das du im Sprachmemo sprichst, kann ich dir auch gleich bewerten.")));
+  document.body.append(h("div",{class:"scrim as",onclick:closeAssist}),sheet); paint();
+  sheet.addEventListener("keydown",e=>{if(e.key==="Escape")closeAssist();}); setTimeout(()=>ta.focus({preventScroll:true}),50);
+}
+$("#assistFab").addEventListener("click",openAssist);
 
 /* ================= boot ================= */
 async function boot(){
