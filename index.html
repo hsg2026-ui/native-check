@@ -379,7 +379,7 @@ List issues in the order they appear. Each "original" must occur in the text exa
 function speakPrompt(){
 return `You are a meticulous English coach and phonetician helping a German-speaking learner (living in Switzerland) move from C1 to C2. Listen to the attached recording of the learner speaking freely.
 
-STEP 1 – Transcribe VERBATIM exactly what the learner said, including grammar mistakes, wrong words, false starts, repetitions and filler words (um, uh). Do NOT correct, smooth or improve anything: the transcript must preserve their errors, because they are what we want to find. Use normal punctuation for readability.
+STEP 1 – Transcribe VERBATIM exactly what the learner said, including grammar mistakes, wrong words, false starts, repetitions and filler words (um, uh). Do NOT correct, smooth or improve anything: the transcript must preserve their errors, because they are what we want to find. Use normal punctuation for readability. If the recording also contains German (e.g. an instruction to the app like "prüf mal meine Aussprache"), leave the German out of the transcript and judge only the English.
 
 STEP 2 – Language: work out the situation and register from what was said. Judge grammar, word choice, collocations and naturalness as spoken ${variantName()} English for that situation. Ignore punctuation and spelling. Do not flag normal filler words unless they are excessive. Do NOT judge content, only the language.
 ${SEVERITY_RULES}
@@ -575,7 +575,7 @@ function buildSession(r,text,mode){ return {id:uid("s"),ts:Date.now(),mode,ctx:r
   complexity:Math.max(1,Math.min(5,Math.round(Number(r.complexity)||3))),idioms:Array.isArray(r.idioms_used)?r.idioms_used.slice(0,10):[]}; }
 async function finish(s){ markPhraseUse(s.text); await saveSession(s); S.busy=false; S.openSession=s; S.customTask=null; S.scenIdx=null; render(); window.scrollTo(0,0); }
 async function analyseWrite(ta,btn,status){
-  const text=ta.value.trim(); if(words(text).length<5){status.textContent="Schreib mindestens einen ganzen Satz.";return;}
+  const text=ta.value.trim(); if(words(text).length<3){status.textContent="Schreib mindestens einen ganzen Satz.";return;}
   S.busy=true; btn.disabled=true; btn.replaceChildren(spinner(),"Wird geprüft …"); status.textContent="Das dauert meist 10 bis 40 Sekunden.";
   try{ const r=await aiText(writePrompt(text)); const s=buildSession(r,text,"write"); ls("nc_draft",""); await finish(s); }
   catch(e){ S.busy=false; btn.disabled=false; btn.replaceChildren("Prüfen lassen"); status.textContent=errText(e); }
@@ -877,6 +877,9 @@ function assistPrompt(cmd,isAudio){
 return `You are the voice/text assistant inside "Native Check", a German-speaking learner's English C1→C2 practice app. The learner tells you (in German or English${isAudio?", in the attached voice memo":""}) what they want; you operate the app for them by returning actions, and you answer questions about the app or their progress.
 ${isAudio?"The voice memo may also CONTAIN English the learner wants checked (e.g. 'Prüf mal meine Aussprache: Yesterday I went…').":`Learner's command: """${cmd}"""`}
 
+Conversation so far (oldest first; use it to understand follow-up answers like "ja", "die zweite", "Business"):
+${A.log.slice(0,-1).slice(-10).map(m=>(m.who==="u"?"Learner: ":"You: ")+m.t).join("\n")||"(none)"}
+
 Current app state (JSON): ${JSON.stringify(assistContext())}
 
 Available actions (executed in order):
@@ -896,10 +899,19 @@ ${isAudio?`{"do":"check_speech"}  have the English they spoke IN THIS MEMO corre
 {"do":"train"}  start spaced-repetition training of due phrases
 {"do":"assess"}  create a new honest progress assessment
 {"do":"practice_pattern","label":"problem area label"}  create a targeted exercise for a problem area
+{"do":"add_phrase","phrase":"English expression","meaning":"German explanation, 1 sentence","example":"natural English example sentence","ctx":"everyday|business"}  save an expression to their collection (e.g. one they heard or want to learn)
+{"do":"mark_used","phrase":"expression from their collection"}  count that they used a collection phrase in real life
 {"do":"variant","value":"british|american"}
 {"do":"backup"}  download a backup file
 {"do":"say","text":"English text"}  read English text aloud
 
+The learner talks casually, often about what they did in real life, e.g. "Hatte heute nen Call mit London und hab gesagt 'I'm agree with you', war das okay?", "hab heute 'touch base' im Meeting benutzt", "Kollege hat 'let's circle back' gesagt, das will ich lernen", "war heute beim Arzt in London, will das nochmal üben". Map such reports to actions:
+- English they actually said or wrote (quoted or clearly reproduced) → "write" it verbatim + "check", and say briefly what you're doing.
+- An expression from their collection that they used → "mark_used" (and praise briefly).
+- An expression they heard / want to learn → "add_phrase" with meaning and example.
+- A real situation they want to rehearse → "task" with a German practice idea based on that situation (+ "mode" speak if they want to speak).
+- A situation without the English they used, when they seem to want feedback → ask what exactly they said (in English) instead of guessing.
+Ask ONE short follow-up question (and return no actions) whenever essential info is missing or the request is ambiguous; once they answer, act. If they just chat or tell you something, reply briefly and suggest one useful action.
 Rules: Do only what was asked. Never start a recording yourself (if they want to speak an exercise: switch to speak mode and tell them to tap the red button, or to just send a voice memo to you with the English in it). The learner's own English practice must stay theirs: don't write texts for them to submit as their own unless they explicitly dictate the text. If the request is unclear, ask a short question and return no actions. Answer questions from the state data; don't invent numbers.
 Reply with ONLY JSON: {${isAudio?`"heard":"what they said, short","`:'"'}reply":"German, short and friendly, 1-3 sentences, addressing them as du","actions":[...]}`; }
 async function runActions(list,log){
@@ -925,6 +937,11 @@ async function runActions(list,log){
       case "assess": { setTab("progress"); const b=btnByText("Einschätzung erstellen")||btnByText("Neu einschätzen"); if(b){ log("Erstelle Einschätzung …"); b.click(); await waitIdle(); } break; }
       case "practice_pattern": { setTab("progress"); const want=String(a.label||"").toLowerCase(); const card=[...document.querySelectorAll("#view .pcard")].find(c=>c.querySelector(".name").textContent.toLowerCase()===want)
         ||[...document.querySelectorAll("#view .pcard")].find(c=>c.querySelector(".name").textContent.toLowerCase().includes(want)); const b=card&&btnByText("Gezielt üben",card); if(b){ b.click(); await waitIdle(); } break; }
+      case "add_phrase": if(a.phrase&&!S.phrases.some(p=>(p.phrase||"").toLowerCase()===String(a.phrase).toLowerCase())){
+        await savePhrase({id:uid("p"),phrase:String(a.phrase),meaning:a.meaning||"",example:a.example||"",ctx:a.ctx==="business"?"business":"everyday",source:"assistent",box:0,due:Date.now(),used:0,created:Date.now()});
+        if(S.tab==="collection") render(); log("„"+a.phrase+"“ ist jetzt in deiner Sammlung."); } break;
+      case "mark_used": { const w=String(a.phrase||"").toLowerCase(); const p=S.phrases.find(x=>(x.phrase||"").toLowerCase()===w)||S.phrases.find(x=>w&&((x.phrase||"").toLowerCase().includes(w)||w.includes((x.phrase||"").toLowerCase())));
+        if(p){ await savePhrase(Object.assign({},p,{used:(p.used||0)+1,lastUsed:Date.now()})); if(S.tab==="collection") render(); } break; }
       case "variant": if(["british","american"].includes(a.value)){ await saveProfile({variant:a.value}); render(); } break;
       case "backup": { setTab("settings"); const b=btnByText("Backup speichern"); if(b) b.click(); break; }
       case "say": if(a.text) say(String(a.text)); break;
@@ -949,7 +966,8 @@ function openAssist(){ closeAssist(); closeSheet();
       add("a",r.reply||"Okay."); if(audio) speakGerman(r.reply);
       const acts=(r.actions||[]).filter(a=>a&&a.do);
       if(acts.length){ const keep=acts.some(a=>["check","check_speech","discover","assess","practice_pattern"].includes(a.do));
-        if(!keep) closeAssist(); else st.replaceChildren(spinner()," Arbeite …");
+        const quiet=acts.every(a=>["add_phrase","mark_used","say","variant","save_issue"].includes(a.do));
+        if(!keep&&!quiet) closeAssist(); else st.replaceChildren(spinner()," Arbeite …");
         await runActions(acts,(t,e)=>{ if(document.querySelector(".sheet.as")) add("a",t,e); });
         if(keep) closeAssist(); }
     }catch(e){ add("a",errText(e),true); }
